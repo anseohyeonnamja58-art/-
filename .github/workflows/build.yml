@@ -18,12 +18,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: x86 (32-bit) MinGW-w64 C++ 컴파일러 설치
-        uses: msys2/setup-msys2@v2
+      - name: MSVC x86 (32-bit) 네이티브 C++ 환경 설정
+        uses: ilammy/msvc-dev-cmd@v1
         with:
-          msystem: MINGW64
-          update: false
-          install: mingw-w64-x86_64-gcc
+          arch: x86
 
       - name: PyInstaller 설치 및 유닛 테스트 실행
         run: |
@@ -35,10 +33,9 @@ jobs:
           pyinstaller --noconfirm --onefile --windowed --name "SCRE_Editor" main.py
 
       - name: x86 게임 엔진 확장 플러그인(SCRE_Engine.dll & SCRE_Launcher.exe) 빌드
-        shell: msys2 {0}
         run: |
-          g++ -m32 -shared -O2 -static engine_plugin/src/dllmain.cpp -o dist/SCRE_Engine.dll -luser32 -lkernel32
-          g++ -m32 -O2 -mwindows -static engine_plugin/src/launcher.cpp -o dist/SCRE_Launcher.exe -luser32 -lkernel32
+          cl /nologo /O2 /MT /LD /EHsc engine_plugin/src/dllmain.cpp /Fe:dist/SCRE_Engine.dll user32.lib kernel32.lib
+          cl /nologo /O2 /MT /EHsc engine_plugin/src/launcher.cpp /Fe:dist/SCRE_Launcher.exe user32.lib kernel32.lib /link /SUBSYSTEM:WINDOWS
 
       - name: 샘플 모드 및 문서 패키징
         run: |
