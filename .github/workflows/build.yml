@@ -1,0 +1,46 @@
+name: Build StarCraft Revolution Editor & x86 Engine Plugin
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build-windows-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: 저장소 체크아웃
+        uses: actions/checkout@v4
+
+      - name: Python 3.11 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: PyInstaller 설치 및 유닛 테스트 실행
+        run: |
+          python -m pip install --upgrade pip pyinstaller
+          python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: 한국어 통합 에디터 실행파일(SCRE_Editor.exe) 빌드
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "SCRE_Editor" main.py
+
+      - name: x86 게임 엔진 확장 플러그인(SCRE_Engine.dll & SCRE_Launcher.exe) 빌드
+        run: |
+          i686-w64-mingw32-g++ -shared -O2 -static engine_plugin/src/dllmain.cpp -o dist/SCRE_Engine.dll -luser32 -lkernel32
+          i686-w64-mingw32-g++ -O2 -mwindows -static engine_plugin/src/launcher.cpp -o dist/SCRE_Launcher.exe -luser32 -lkernel32
+
+      - name: 샘플 모드 및 문서 패키징
+        run: |
+          python sample_mods/sample_cosmonarchy_lite.py
+          Copy-Item README.md dist/
+          Copy-Item docs/USER_MANUAL_KO.md dist/
+          Copy-Item -Recurse sample_mods/샘플_코스모나시_확장모드 dist/sample_mod
+
+      - name: 통합 배포용 ZIP 아티팩트 업로드
+        uses: actions/upload-artifact@v4
+        with:
+          name: StarCraft_Revolution_Editor_Win_Release
+          path: dist/

@@ -1,0 +1,45 @@
+{
+  "mod_name": "빌드_테스트_모드",
+  "version": "1.0.0",
+  "engine_extensions": {
+    "max_supply": 400,
+    "max_selection_limit": 12,
+    "production_queue_size": 5,
+    "multi_building_production": false,
+    "auto_worker_mine": false,
+    "auto_production": false,
+    "auto_research": false,
+    "mineral_gather_amount": 8,
+    "gas_gather_amount": 8,
+    "gather_speed_percent": 100,
+    "global_build_speed_percent": 100,
+    "start_minerals": 50,
+    "start_gas": 0,
+    "start_workers": 4
+  },
+  "extended_units": [],
+  "ai_profiles": [
+    {
+      "id": "ai_balanced_01",
+      "name": "균형형 적응 AI (기본)",
+      "archetype": "균형형",
+      "aggression": 50,
+      "defense": 50,
+      "expansion": 50,
+      "difficulty": "보통",
+      "use_counter_units": true,
+      "dynamic_scout_reaction": true,
+      "multi_prong_harass": false,
+      "rules": [
+        {
+          "condition": "상대 공중 유닛 비율 >= 30%",
+          "action": "대공 카운터 유닛 생산 비중 2배 증가"
+        },
+        {
+          "condition": "아군 미네랄 >= 1000 AND 앞마당 미확보",
+          "action": "즉시 멀티 확장 및 방어 타워 건설"
+        }
+      ]
+    }
+  ]
+}
