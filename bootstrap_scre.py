@@ -1529,9 +1529,9 @@ FILES[".github/workflows/build.yml"] = textwrap.dedent("""\
           - name: x86 (32-bit) MinGW-w64 C++ 컴파일러 설치
             uses: msys2/setup-msys2@v2
             with:
-              msystem: MINGW32
+              msystem: MINGW64
               update: false
-              install: mingw-w64-i686-gcc
+              install: mingw-w64-x86_64-gcc
 
           - name: PyInstaller 설치 및 유닛 테스트 실행
             run: |
@@ -1545,8 +1545,8 @@ FILES[".github/workflows/build.yml"] = textwrap.dedent("""\
           - name: x86 게임 엔진 확장 플러그인(SCRE_Engine.dll & SCRE_Launcher.exe) 빌드
             shell: msys2 {0}
             run: |
-              g++ -shared -O2 -static engine_plugin/src/dllmain.cpp -o dist/SCRE_Engine.dll -luser32 -lkernel32
-              g++ -O2 -mwindows -static engine_plugin/src/launcher.cpp -o dist/SCRE_Launcher.exe -luser32 -lkernel32
+              g++ -m32 -shared -O2 -static engine_plugin/src/dllmain.cpp -o dist/SCRE_Engine.dll -luser32 -lkernel32
+              g++ -m32 -O2 -mwindows -static engine_plugin/src/launcher.cpp -o dist/SCRE_Launcher.exe -luser32 -lkernel32
 
           - name: 샘플 모드 및 문서 패키징
             run: |
