@@ -1,4 +1,9 @@
+import os
+import sys
+import json
 import copy
+import shutil
+import subprocess
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from editor.core.project_manager import ModProject
@@ -118,6 +123,7 @@ class StarCraftRevolutionEditorApp:
         ttk.Button(bar, text="다시실행", command=self.redo).pack(side=tk.LEFT, padx=2)
         ttk.Button(bar, text="수정 전후 비교", command=self._show_diff_dialog).pack(side=tk.LEFT, padx=2)
         ttk.Button(bar, text="데이터 무결성 검사", command=self._validate_project).pack(side=tk.LEFT, padx=2)
+        ttk.Button(bar, text="스타크래프트 바로 실행", command=self._deploy_and_launch_game).pack(side=tk.RIGHT, padx=4)
         ttk.Button(bar, text="원클릭 모드 빌드 (ZIP)", command=self._build_mod).pack(side=tk.RIGHT, padx=4)
 
         self.status_var = tk.StringVar(value=f"현재 프로젝트: {self.project.name} (대상: StarCraft 1.16.1)")
@@ -473,7 +479,13 @@ class StarCraftRevolutionEditorApp:
         ttk.Label(add_bar, text="행동(THEN):").pack(side=tk.LEFT)
         ttk.Entry(add_bar, textvariable=self.new_then_var, width=36).pack(side=tk.LEFT, padx=4)
         ttk.Button(add_bar, text="+ 규칙 추가", command=self._add_ai_rule).pack(side=tk.LEFT, padx=4)
+        ttk.Button(add_bar, text="AI 시뮬레이션 검증", command=self._simulate_ai).pack(side=tk.RIGHT, padx=4)
         ttk.Button(add_bar, text="AI 설정 저장", command=self._save_ai_profile).pack(side=tk.RIGHT)
+
+    def _simulate_ai(self):
+        self._save_ai_profile()
+        results = self.project.simulate_ai_decision({"enemy_air_ratio": 45, "enemy_mech_ratio": 35, "minerals": 750})
+        messagebox.showinfo("고급 AI 동적 전략 시뮬레이션 결과", "\n".join(results))
 
     def _add_ai_rule(self):
         self._push_undo()
@@ -680,6 +692,54 @@ class StarCraftRevolutionEditorApp:
             f"- 빌드 폴더: {build_dir}\n"
             f"- 배포용 ZIP: {zip_path}",
         )
+
+    def _deploy_and_launch_game(self):
+        settings_file = "scre_settings.json"
+        game_dir = ""
+        if os.path.isfile(settings_file):
+            try:
+                with open(settings_file, "r", encoding="utf-8") as f:
+                    game_dir = json.load(f).get("game_dir", "")
+            except Exception:
+                game_dir = ""
+
+        if not game_dir or not os.path.isfile(os.path.join(game_dir, "StarCraft.exe")):
+            game_dir = filedialog.askdirectory(title="StarCraft.exe가 있는 1.16.1 폴더를 선택하세요")
+            if not game_dir:
+                return
+            with open(settings_file, "w", encoding="utf-8") as f:
+                json.dump({"game_dir": game_dir}, f, ensure_ascii=False, indent=2)
+
+        self._save_project()
+        build_dir, _ = ModBuilder(self.project).build()
+
+        mod_target = os.path.join(game_dir, "scre_mod")
+        os.makedirs(os.path.join(mod_target, "arr"), exist_ok=True)
+        os.makedirs(os.path.join(mod_target, "rez"), exist_ok=True)
+
+        for fname in os.listdir(os.path.join(build_dir, "arr")):
+            shutil.copy2(os.path.join(build_dir, "arr", fname), os.path.join(mod_target, "arr", fname))
+        shutil.copy2(os.path.join(build_dir, "rez", "stat_txt.tbl"), os.path.join(mod_target, "rez", "stat_txt.tbl"))
+        shutil.copy2(os.path.join(build_dir, "scre_runtime.json"), os.path.join(game_dir, "scre_runtime.json"))
+
+        base_bin_dir = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+        for bin_name in ("SCRE_Launcher.exe", "SCRE_Engine.dll"):
+            for search_root in (base_bin_dir, os.getcwd(), "dist"):
+                src_bin = os.path.join(search_root, bin_name)
+                if os.path.isfile(src_bin):
+                    shutil.copy2(src_bin, os.path.join(game_dir, bin_name))
+                    break
+
+        launcher_path = os.path.join(game_dir, "SCRE_Launcher.exe")
+        if os.path.isfile(launcher_path) and os.name == "nt":
+            subprocess.Popen([launcher_path], cwd=game_dir)
+            self.status_var.set("모드 배포 완료 및 StarCraft 1.16.1 엔진 플러그인 실행!")
+        else:
+            messagebox.showinfo(
+                "모드 파일 배포 완료",
+                f"스타크래프트 폴더({game_dir})의 scre_mod/ 및 scre_runtime.json 배포가 완료되었습니다.\n"
+                f"SCRE_Launcher.exe와 SCRE_Engine.dll을 해당 폴더에 넣고 실행해 주세요.",
+            )
 
 
 def run_app():

@@ -145,6 +145,22 @@ class ModProject:
 
         return loaded_files
 
+    def simulate_ai_decision(self, scenario: Dict[str, Any]) -> List[str]:
+        ai = self.ai_profiles[0]
+        triggered = [f"[기본 성향: {ai['archetype']}] 공격성 {ai['aggression']} / 방어성 {ai['defense']} / 확장성 {ai['expansion']}"]
+        if ai.get("use_counter_units") and scenario.get("enemy_air_ratio", 0) >= 30:
+            triggered.append("-> 적 공중 비율 30% 이상 감지: 대공 카운터 유닛 생산 비중 +40% 가동")
+        if ai.get("multi_prong_harass") and scenario.get("minerals", 0) >= 400:
+            triggered.append("-> 견제형 타격대 편성: 적 멀티 동시다발 견제 명령 하달")
+        for rule in ai.get("rules", []):
+            cond = rule.get("if_cond", "")
+            act = rule.get("then_act", "")
+            if ("공중" in cond and scenario.get("enemy_air_ratio", 0) >= 30) or (
+                "미네랄" in cond and scenario.get("minerals", 0) >= 600
+            ) or ("기갑" in cond and scenario.get("enemy_mech_ratio", 0) >= 30):
+                triggered.append(f"-> 규칙 발동 [{cond}] => {act}")
+        return triggered
+
     def validate(self) -> List[str]:
         warnings = []
         if self.engine_extensions["max_supply"] < 10 or self.engine_extensions["max_supply"] > 1000:

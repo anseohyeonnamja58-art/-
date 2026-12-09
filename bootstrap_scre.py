@@ -564,6 +564,22 @@ FILES["editor/core/project_manager.py"] = textwrap.dedent("""\
 
             return loaded_files
 
+        def simulate_ai_decision(self, scenario: Dict[str, Any]) -> List[str]:
+            ai = self.ai_profiles[0]
+            triggered = [f"[기본 성향: {ai['archetype']}] 공격성 {ai['aggression']} / 방어성 {ai['defense']} / 확장성 {ai['expansion']}"]
+            if ai.get("use_counter_units") and scenario.get("enemy_air_ratio", 0) >= 30:
+                triggered.append("-> 적 공중 비율 30% 이상 감지: 대공 카운터 유닛 생산 비중 +40% 가동")
+            if ai.get("multi_prong_harass") and scenario.get("minerals", 0) >= 400:
+                triggered.append("-> 견제형 타격대 편성: 적 멀티 동시다발 견제 명령 하달")
+            for rule in ai.get("rules", []):
+                cond = rule.get("if_cond", "")
+                act = rule.get("then_act", "")
+                if ("공중" in cond and scenario.get("enemy_air_ratio", 0) >= 30) or (
+                    "미네랄" in cond and scenario.get("minerals", 0) >= 600
+                ) or ("기갑" in cond and scenario.get("enemy_mech_ratio", 0) >= 30):
+                    triggered.append(f"-> 규칙 발동 [{cond}] => {act}")
+            return triggered
+
         def validate(self) -> List[str]:
             warnings = []
             if self.engine_extensions["max_supply"] < 10 or self.engine_extensions["max_supply"] > 1000:
@@ -694,22 +710,20 @@ FILES["engine_plugin/include/bw_1161_offsets.h"] = textwrap.dedent("""\
         constexpr uintptr_t ADDR_IS_INGAME         = 0x006D11EC;
         constexpr uintptr_t ADDR_MINERALS          = 0x0057F0F0;
         constexpr uintptr_t ADDR_GAS               = 0x0057F120;
-        constexpr uintptr_t ADDR_SUPPLY_USED_ZERG  = 0x00582144;
-        constexpr uintptr_t ADDR_SUPPLY_MAX_ZERG   = 0x00582174;
-        constexpr uintptr_t ADDR_SUPPLY_USED_TERR  = 0x005821D4;
-        constexpr uintptr_t ADDR_SUPPLY_MAX_TERR   = 0x00582204;
-        constexpr uintptr_t ADDR_SUPPLY_USED_PROT  = 0x00582264;
-        constexpr uintptr_t ADDR_SUPPLY_MAX_PROT   = 0x00582294;
-        constexpr uintptr_t ADDR_HARD_SUPPLY_CAP   = 0x005822C4;
+        constexpr uintptr_t ADDR_SUPPLY_MAX_ZERG   = 0x005821A4;
+        constexpr uintptr_t ADDR_SUPPLY_MAX_TERR   = 0x00582234;
+        constexpr uintptr_t ADDR_SUPPLY_MAX_PROT   = 0x005822C4;
 
         constexpr uintptr_t ADDR_FIRST_ACTIVE_UNIT = 0x00628430;
-        constexpr uintptr_t ADDR_UNIT_NODE_TABLE   = 0x0059CCA8;
+        constexpr uintptr_t ADDR_ORDER_TO_FUNC     = 0x00474D60;
         constexpr size_t    CUNIT_STRUCT_SIZE      = 336;
         constexpr size_t    MAX_ACTIVE_UNITS       = 1700;
         constexpr uintptr_t ADDR_CLIENT_SELECTION  = 0x006284B8;
         constexpr uintptr_t ADDR_LOCAL_PLAYER_ID   = 0x00512684;
 
         constexpr size_t OFF_CUNIT_NEXT            = 0x04;
+        constexpr size_t OFF_CUNIT_POS_X           = 0x28;
+        constexpr size_t OFF_CUNIT_POS_Y           = 0x2A;
         constexpr size_t OFF_CUNIT_PLAYER_ID       = 0x4C;
         constexpr size_t OFF_CUNIT_ORDER_ID        = 0x4D;
         constexpr size_t OFF_CUNIT_UNIT_TYPE       = 0x64;
@@ -722,6 +736,7 @@ FILES["engine_plugin/include/bw_1161_offsets.h"] = textwrap.dedent("""\
 FILES["engine_plugin/src/dllmain.cpp"] = textwrap.dedent("""\
     #include <windows.h>
     #include <cstdio>
+    #include <cstring>
     #include <fstream>
     #include <string>
     #include <vector>
@@ -744,8 +759,51 @@ FILES["engine_plugin/src/dllmain.cpp"] = textwrap.dedent("""\
         bool ai_use_counter_units = true;
     };
 
+    typedef BOOL (WINAPI *SFileOpenFileEx_t)(HANDLE hMpq, const char* szFileName, DWORD dwSearchScope, HANDLE* phFile);
+    static SFileOpenFileEx_t g_OrigSFileOpenFileEx = nullptr;
     static EngineConfig g_Config;
     static bool g_Running = true;
+
+    BOOL WINAPI Hook_SFileOpenFileEx(HANDLE hMpq, const char* szFileName, DWORD dwSearchScope, HANDLE* phFile) {
+        if (szFileName != nullptr && dwSearchScope != 0xFFFFFFFF) {
+            char localPath[MAX_PATH] = { 0 };
+            std::snprintf(localPath, sizeof(localPath), "scre_mod\\\\%s", szFileName);
+            if (GetFileAttributesA(localPath) != INVALID_FILE_ATTRIBUTES) {
+                return g_OrigSFileOpenFileEx(nullptr, localPath, 0xFFFFFFFF, phFile);
+            }
+        }
+        return g_OrigSFileOpenFileEx(hMpq, szFileName, dwSearchScope, phFile);
+    }
+
+    void InstallStormIATHook() {
+        HMODULE hExe = GetModuleHandleA(nullptr);
+        if (!hExe) return;
+        auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(hExe);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+        auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(reinterpret_cast<uint8_t*>(hExe) + dos->e_lfanew);
+        auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        if (!dir.VirtualAddress) return;
+
+        auto* imp = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(reinterpret_cast<uint8_t*>(hExe) + dir.VirtualAddress);
+        for (; imp->Name != 0; ++imp) {
+            const char* dllName = reinterpret_cast<const char*>(reinterpret_cast<uint8_t*>(hExe) + imp->Name);
+            if (_stricmp(dllName, "storm.dll") != 0) continue;
+
+            auto* ilt = reinterpret_cast<IMAGE_THUNK_DATA*>(reinterpret_cast<uint8_t*>(hExe) + imp->OriginalFirstThunk);
+            auto* iat = reinterpret_cast<IMAGE_THUNK_DATA*>(reinterpret_cast<uint8_t*>(hExe) + imp->FirstThunk);
+            for (; ilt->u1.AddressOfData != 0; ++ilt, ++iat) {
+                if (IMAGE_SNAP_BY_ORDINAL(ilt->u1.Ordinal) && IMAGE_ORDINAL(ilt->u1.Ordinal) == 268) {
+                    DWORD oldProtect = 0;
+                    if (VirtualProtect(&iat->u1.Function, sizeof(ULONG_PTR), PAGE_READWRITE, &oldProtect)) {
+                        g_OrigSFileOpenFileEx = reinterpret_cast<SFileOpenFileEx_t>(iat->u1.Function);
+                        iat->u1.Function = reinterpret_cast<ULONG_PTR>(&Hook_SFileOpenFileEx);
+                        VirtualProtect(&iat->u1.Function, sizeof(ULONG_PTR), oldProtect, &oldProtect);
+                    }
+                    return;
+                }
+            }
+        }
+    }
 
     void LoadRuntimeConfig() {
         std::ifstream file("scre_runtime.json");
@@ -787,16 +845,59 @@ FILES["engine_plugin/src/dllmain.cpp"] = textwrap.dedent("""\
     }
 
     void ApplyEnginePatches() {
-        DWORD oldProtect = 0;
-        uint32_t* supplyCapPtr = reinterpret_cast<uint32_t*>(BW1161::ADDR_HARD_SUPPLY_CAP);
-        if (VirtualProtect(supplyCapPtr, sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &oldProtect)) {
-            *supplyCapPtr = static_cast<uint32_t>(g_Config.max_supply * 2);
-            VirtualProtect(supplyCapPtr, sizeof(uint32_t), oldProtect, &oldProtect);
+        const uintptr_t supplyArrays[3] = {
+            BW1161::ADDR_SUPPLY_MAX_ZERG,
+            BW1161::ADDR_SUPPLY_MAX_TERR,
+            BW1161::ADDR_SUPPLY_MAX_PROT
+        };
+        uint32_t targetCap = static_cast<uint32_t>(g_Config.max_supply * 2);
+        for (uintptr_t addr : supplyArrays) {
+            DWORD oldProtect = 0;
+            uint32_t* arr = reinterpret_cast<uint32_t*>(addr);
+            if (VirtualProtect(arr, sizeof(uint32_t) * 12, PAGE_EXECUTE_READWRITE, &oldProtect)) {
+                for (int p = 0; p < 12; ++p) {
+                    arr[p] = targetCap;
+                }
+                VirtualProtect(arr, sizeof(uint32_t) * 12, oldProtect, &oldProtect);
+            }
         }
     }
 
+    void SafeIssueOrder(uintptr_t unitPtr, uint8_t orderId, uintptr_t targetPtr) {
+        typedef void (__thiscall *OrderTo_t)(void* thisUnit, uint8_t order, void* target);
+        OrderTo_t fnOrderTo = reinterpret_cast<OrderTo_t>(BW1161::ADDR_ORDER_TO_FUNC);
+        __try {
+            fnOrderTo(reinterpret_cast<void*>(unitPtr), orderId, reinterpret_cast<void*>(targetPtr));
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
+
+    struct MineralNode {
+        uintptr_t ptr;
+        int x;
+        int y;
+    };
+
     void ProcessActiveUnitsTick() {
-        uintptr_t unitPtr = *reinterpret_cast<uintptr_t*>(BW1161::ADDR_FIRST_ACTIVE_UNIT);
+        uintptr_t head = *reinterpret_cast<uintptr_t*>(BW1161::ADDR_FIRST_ACTIVE_UNIT);
+        std::vector<MineralNode> minerals;
+        if (g_Config.auto_worker_mine) {
+            uintptr_t scan = head;
+            int count = 0;
+            while (scan != 0 && count < 1700) {
+                uint8_t* raw = reinterpret_cast<uint8_t*>(scan);
+                uint16_t uType = *reinterpret_cast<uint16_t*>(raw + BW1161::OFF_CUNIT_UNIT_TYPE);
+                if (uType == 176 || uType == 177 || uType == 178) {
+                    int x = *reinterpret_cast<uint16_t*>(raw + BW1161::OFF_CUNIT_POS_X);
+                    int y = *reinterpret_cast<uint16_t*>(raw + BW1161::OFF_CUNIT_POS_Y);
+                    minerals.push_back({ scan, x, y });
+                }
+                scan = *reinterpret_cast<uintptr_t*>(raw + BW1161::OFF_CUNIT_NEXT);
+                ++count;
+            }
+        }
+
+        uintptr_t unitPtr = head;
         int safetyCounter = 0;
         while (unitPtr != 0 && safetyCounter < 1700) {
             uint8_t* raw = reinterpret_cast<uint8_t*>(unitPtr);
@@ -806,6 +907,33 @@ FILES["engine_plugin/src/dllmain.cpp"] = textwrap.dedent("""\
                 uint16_t accel = static_cast<uint16_t>((g_Config.global_build_speed_percent - 100) / 50);
                 if (*remainTime > accel) {
                     *remainTime -= accel;
+                }
+            }
+
+            if (g_Config.auto_worker_mine && !minerals.empty()) {
+                uint16_t uType = *reinterpret_cast<uint16_t*>(raw + BW1161::OFF_CUNIT_UNIT_TYPE);
+                uint8_t playerId = *(raw + BW1161::OFF_CUNIT_PLAYER_ID);
+                uint8_t orderId = *(raw + BW1161::OFF_CUNIT_ORDER_ID);
+                uint32_t status = *reinterpret_cast<uint32_t*>(raw + BW1161::OFF_CUNIT_STATUS_FLAGS);
+                bool isWorker = (uType == 7 || uType == 41 || uType == 64);
+                bool isIdle = (orderId == 3 || orderId == 10);
+                if (isWorker && playerId < 8 && (status & 0x01) != 0 && isIdle) {
+                    int wx = *reinterpret_cast<uint16_t*>(raw + BW1161::OFF_CUNIT_POS_X);
+                    int wy = *reinterpret_cast<uint16_t*>(raw + BW1161::OFF_CUNIT_POS_Y);
+                    uintptr_t bestMin = 0;
+                    int bestDistSq = 320 * 320;
+                    for (const auto& m : minerals) {
+                        int dx = m.x - wx;
+                        int dy = m.y - wy;
+                        int dSq = dx * dx + dy * dy;
+                        if (dSq < bestDistSq) {
+                            bestDistSq = dSq;
+                            bestMin = m.ptr;
+                        }
+                    }
+                    if (bestMin != 0) {
+                        SafeIssueOrder(unitPtr, 81, bestMin);
+                    }
                 }
             }
 
@@ -850,6 +978,7 @@ FILES["engine_plugin/src/dllmain.cpp"] = textwrap.dedent("""\
     BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID) {
         if (ul_reason_for_call == DLL_PROCESS_ATTACH) {
             DisableThreadLibraryCalls(hModule);
+            InstallStormIATHook();
             CreateThread(nullptr, 0, EngineHookThread, nullptr, 0, nullptr);
         } else if (ul_reason_for_call == DLL_PROCESS_DETACH) {
             g_Running = false;
@@ -905,7 +1034,12 @@ FILES["engine_plugin/src/launcher.cpp"] = textwrap.dedent("""\
 """)
 
 FILES["editor/ui/main_window.py"] = textwrap.dedent("""\
+    import os
+    import sys
+    import json
     import copy
+    import shutil
+    import subprocess
     import tkinter as tk
     from tkinter import ttk, messagebox, filedialog
     from editor.core.project_manager import ModProject
@@ -1025,6 +1159,7 @@ FILES["editor/ui/main_window.py"] = textwrap.dedent("""\
             ttk.Button(bar, text="다시실행", command=self.redo).pack(side=tk.LEFT, padx=2)
             ttk.Button(bar, text="수정 전후 비교", command=self._show_diff_dialog).pack(side=tk.LEFT, padx=2)
             ttk.Button(bar, text="데이터 무결성 검사", command=self._validate_project).pack(side=tk.LEFT, padx=2)
+            ttk.Button(bar, text="스타크래프트 바로 실행", command=self._deploy_and_launch_game).pack(side=tk.RIGHT, padx=4)
             ttk.Button(bar, text="원클릭 모드 빌드 (ZIP)", command=self._build_mod).pack(side=tk.RIGHT, padx=4)
 
             self.status_var = tk.StringVar(value=f"현재 프로젝트: {self.project.name} (대상: StarCraft 1.16.1)")
@@ -1380,7 +1515,13 @@ FILES["editor/ui/main_window.py"] = textwrap.dedent("""\
             ttk.Label(add_bar, text="행동(THEN):").pack(side=tk.LEFT)
             ttk.Entry(add_bar, textvariable=self.new_then_var, width=36).pack(side=tk.LEFT, padx=4)
             ttk.Button(add_bar, text="+ 규칙 추가", command=self._add_ai_rule).pack(side=tk.LEFT, padx=4)
+            ttk.Button(add_bar, text="AI 시뮬레이션 검증", command=self._simulate_ai).pack(side=tk.RIGHT, padx=4)
             ttk.Button(add_bar, text="AI 설정 저장", command=self._save_ai_profile).pack(side=tk.RIGHT)
+
+        def _simulate_ai(self):
+            self._save_ai_profile()
+            results = self.project.simulate_ai_decision({"enemy_air_ratio": 45, "enemy_mech_ratio": 35, "minerals": 750})
+            messagebox.showinfo("고급 AI 동적 전략 시뮬레이션 결과", "\\n".join(results))
 
         def _add_ai_rule(self):
             self._push_undo()
@@ -1588,6 +1729,54 @@ FILES["editor/ui/main_window.py"] = textwrap.dedent("""\
                 f"- 배포용 ZIP: {zip_path}",
             )
 
+        def _deploy_and_launch_game(self):
+            settings_file = "scre_settings.json"
+            game_dir = ""
+            if os.path.isfile(settings_file):
+                try:
+                    with open(settings_file, "r", encoding="utf-8") as f:
+                        game_dir = json.load(f).get("game_dir", "")
+                except Exception:
+                    game_dir = ""
+
+            if not game_dir or not os.path.isfile(os.path.join(game_dir, "StarCraft.exe")):
+                game_dir = filedialog.askdirectory(title="StarCraft.exe가 있는 1.16.1 폴더를 선택하세요")
+                if not game_dir:
+                    return
+                with open(settings_file, "w", encoding="utf-8") as f:
+                    json.dump({"game_dir": game_dir}, f, ensure_ascii=False, indent=2)
+
+            self._save_project()
+            build_dir, _ = ModBuilder(self.project).build()
+
+            mod_target = os.path.join(game_dir, "scre_mod")
+            os.makedirs(os.path.join(mod_target, "arr"), exist_ok=True)
+            os.makedirs(os.path.join(mod_target, "rez"), exist_ok=True)
+
+            for fname in os.listdir(os.path.join(build_dir, "arr")):
+                shutil.copy2(os.path.join(build_dir, "arr", fname), os.path.join(mod_target, "arr", fname))
+            shutil.copy2(os.path.join(build_dir, "rez", "stat_txt.tbl"), os.path.join(mod_target, "rez", "stat_txt.tbl"))
+            shutil.copy2(os.path.join(build_dir, "scre_runtime.json"), os.path.join(game_dir, "scre_runtime.json"))
+
+            base_bin_dir = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+            for bin_name in ("SCRE_Launcher.exe", "SCRE_Engine.dll"):
+                for search_root in (base_bin_dir, os.getcwd(), "dist"):
+                    src_bin = os.path.join(search_root, bin_name)
+                    if os.path.isfile(src_bin):
+                        shutil.copy2(src_bin, os.path.join(game_dir, bin_name))
+                        break
+
+            launcher_path = os.path.join(game_dir, "SCRE_Launcher.exe")
+            if os.path.isfile(launcher_path) and os.name == "nt":
+                subprocess.Popen([launcher_path], cwd=game_dir)
+                self.status_var.set("모드 배포 완료 및 StarCraft 1.16.1 엔진 플러그인 실행!")
+            else:
+                messagebox.showinfo(
+                    "모드 파일 배포 완료",
+                    f"스타크래프트 폴더({game_dir})의 scre_mod/ 및 scre_runtime.json 배포가 완료되었습니다.\\n"
+                    f"SCRE_Launcher.exe와 SCRE_Engine.dll을 해당 폴더에 넣고 실행해 주세요.",
+                )
+
 
     def run_app():
         root = tk.Tk()
@@ -1666,6 +1855,12 @@ FILES["tests/test_core_pipeline.py"] = textwrap.dedent("""\
             raw = TblHandler.serialize(strings)
             restored = TblHandler.parse(raw)
             self.assertEqual(restored, strings)
+
+        def test_ai_simulation_evaluation(self):
+            proj = ModProject("AI_시뮬레이션_검증", base_dir="tests_tmp")
+            res = proj.simulate_ai_decision({"enemy_air_ratio": 50, "enemy_mech_ratio": 10, "minerals": 800})
+            self.assertTrue(any("대공 카운터" in line for line in res))
+            self.assertTrue(any("멀티 확장" in line for line in res))
 
         def test_full_build_and_zip_export(self):
             proj = ModProject("빌드_테스트_모드", base_dir="tests_tmp")

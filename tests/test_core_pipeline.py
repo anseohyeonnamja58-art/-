@@ -44,6 +44,12 @@ class TestStarCraftRevolutionCore(unittest.TestCase):
         restored = TblHandler.parse(raw)
         self.assertEqual(restored, strings)
 
+    def test_ai_simulation_evaluation(self):
+        proj = ModProject("AI_시뮬레이션_검증", base_dir="tests_tmp")
+        res = proj.simulate_ai_decision({"enemy_air_ratio": 50, "enemy_mech_ratio": 10, "minerals": 800})
+        self.assertTrue(any("대공 카운터" in line for line in res))
+        self.assertTrue(any("멀티 확장" in line for line in res))
+
     def test_full_build_and_zip_export(self):
         proj = ModProject("빌드_테스트_모드", base_dir="tests_tmp")
         proj.engine_extensions["max_supply"] = 400
