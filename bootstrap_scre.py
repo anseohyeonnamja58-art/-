@@ -1547,6 +1547,7 @@ FILES[".github/workflows/build.yml"] = textwrap.dedent("""\
 
           - name: 샘플 모드 및 문서 패키징
             run: |
+              $env:PYTHONUTF8="1"
               $env:PYTHONPATH="."
               python sample_mods/sample_cosmonarchy_lite.py
               Copy-Item README.md dist/
