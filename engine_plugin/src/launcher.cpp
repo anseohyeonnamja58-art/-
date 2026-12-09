@@ -1,43 +1,36 @@
 #include <windows.h>
 #include <cstdio>
-#include <string>
 
-int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
-    STARTUPINFOA si{};
-    PROCESS_INFORMATION pi{};
-    si.cb = sizeof(si);
+int main() {
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi = { 0 };
 
-    char cmdLine[] = "StarCraft.exe";
     if (!CreateProcessA(
-            nullptr,
-            cmdLine,
-            nullptr,
-            nullptr,
-            FALSE,
-            CREATE_SUSPENDED,
-            nullptr,
-            nullptr,
-            &si,
-            &pi)) {
-        MessageBoxA(
-            nullptr,
-            "StarCraft.exe (1.16.1)를 찾을 수 없습니다.\n스타크래프트 1.16.1 폴더 안에 SCRE_Launcher.exe와 SCRE_Engine.dll을 배치해 주세요.",
-            "StarCraft Revolution Engine Launcher",
-            MB_ICONERROR | MB_OK);
+        "StarCraft.exe",
+        nullptr,
+        nullptr,
+        nullptr,
+        FALSE,
+        CREATE_SUSPENDED,
+        nullptr,
+        nullptr,
+        &si,
+        &pi)) {
+        MessageBoxA(nullptr,
+            "StarCraft.exe를 찾을 수 없습니다.\nSCRE_Launcher.exe와 SCRE_Engine.dll을 스타크래프트 1.16.1 폴더에 넣어주세요.",
+            "StarCraft Revolution Launcher", MB_ICONERROR);
         return 1;
     }
 
-    const char* dllName = "SCRE_Engine.dll";
-    size_t dllPathLen = strlen(dllName) + 1;
-    LPVOID remoteMem = VirtualAllocEx(pi.hProcess, nullptr, dllPathLen, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    const char* dllPath = "SCRE_Engine.dll";
+    LPVOID remoteMem = VirtualAllocEx(pi.hProcess, nullptr, strlen(dllPath) + 1, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (remoteMem) {
-        WriteProcessMemory(pi.hProcess, remoteMem, dllName, dllPathLen, nullptr);
+        WriteProcessMemory(pi.hProcess, remoteMem, dllPath, strlen(dllPath) + 1, nullptr);
         HMODULE hKernel32 = GetModuleHandleA("kernel32.dll");
-        LPTHREAD_START_ROUTINE loadLibAddr = reinterpret_cast<LPTHREAD_START_ROUTINE>(
-            GetProcAddress(hKernel32, "LoadLibraryA"));
-        HANDLE hThread = CreateRemoteThread(pi.hProcess, nullptr, 0, loadLibAddr, remoteMem, 0, nullptr);
+        LPTHREAD_START_ROUTINE loadLib = reinterpret_cast<LPTHREAD_START_ROUTINE>(GetProcAddress(hKernel32, "LoadLibraryA"));
+        HANDLE hThread = CreateRemoteThread(pi.hProcess, nullptr, 0, loadLib, remoteMem, 0, nullptr);
         if (hThread) {
-            WaitForSingleObject(hThread, 5000);
+            WaitForSingleObject(hThread, INFINITE);
             CloseHandle(hThread);
         }
         VirtualFreeEx(pi.hProcess, remoteMem, 0, MEM_RELEASE);

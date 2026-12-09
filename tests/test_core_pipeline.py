@@ -1,6 +1,18 @@
 import os
 import unittest
-from editor.core.dat_parser import UNITS_PARSER, WEAPONS_PARSER, UPGRADES_PARSER, TECHDATA_PARSER, TblHandler
+from editor.core.dat_parser import (
+    UNITS_PARSER,
+    WEAPONS_PARSER,
+    UPGRADES_PARSER,
+    TECHDATA_PARSER,
+    FLINGY_PARSER,
+    SPRITES_PARSER,
+    IMAGES_PARSER,
+    SFXDATA_PARSER,
+    PORTDATA_PARSER,
+    ORDERS_PARSER,
+    TblHandler,
+)
 from editor.core.project_manager import ModProject
 from editor.core.builder import ModBuilder
 
@@ -11,6 +23,12 @@ class TestStarCraftRevolutionCore(unittest.TestCase):
         self.assertEqual(WEAPONS_PARSER.expected_size, 5460)
         self.assertEqual(UPGRADES_PARSER.expected_size, 1281)
         self.assertEqual(TECHDATA_PARSER.expected_size, 836)
+        self.assertEqual(FLINGY_PARSER.expected_size, 3135)
+        self.assertEqual(SPRITES_PARSER.expected_size, 3229)
+        self.assertEqual(IMAGES_PARSER.expected_size, 37962)
+        self.assertEqual(SFXDATA_PARSER.expected_size, 10296)
+        self.assertEqual(PORTDATA_PARSER.expected_size, 1320)
+        self.assertEqual(ORDERS_PARSER.expected_size, 3969)
 
     def test_dat_roundtrip_serialization(self):
         proj = ModProject("테스트_검증_모드", base_dir="tests_tmp")
@@ -31,7 +49,12 @@ class TestStarCraftRevolutionCore(unittest.TestCase):
         proj.engine_extensions["max_supply"] = 400
         proj.save()
         build_dir, zip_path = ModBuilder(proj).build()
-        self.assertTrue(os.path.isfile(os.path.join(build_dir, "arr", "units.dat")))
+        for fname in (
+            "units.dat", "weapons.dat", "upgrades.dat", "techdata.dat",
+            "flingy.dat", "sprites.dat", "images.dat", "sfxdata.dat",
+            "portdata.dat", "orders.dat"
+        ):
+            self.assertTrue(os.path.isfile(os.path.join(build_dir, "arr", fname)), f"Missing {fname}")
         self.assertTrue(os.path.isfile(os.path.join(build_dir, "rez", "stat_txt.tbl")))
         self.assertTrue(os.path.isfile(os.path.join(build_dir, "scre_runtime.json")))
         self.assertTrue(os.path.isfile(zip_path))

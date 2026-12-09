@@ -3,13 +3,8 @@ import json
 import zipfile
 from typing import Tuple
 from .project_manager import ModProject
-from .dat_parser import (
-    UNITS_PARSER,
-    WEAPONS_PARSER,
-    UPGRADES_PARSER,
-    TECHDATA_PARSER,
-    TblHandler,
-)
+from .dat_parser import ALL_DAT_PARSERS, TblHandler
+from .mpq_bridge import MpqBridge
 
 
 class ModBuilder:
@@ -23,17 +18,10 @@ class ModBuilder:
         os.makedirs(arr_dir, exist_ok=True)
         os.makedirs(rez_dir, exist_ok=True)
 
-        with open(os.path.join(arr_dir, "units.dat"), "wb") as f:
-            f.write(UNITS_PARSER.serialize(self.project.units_data))
-
-        with open(os.path.join(arr_dir, "weapons.dat"), "wb") as f:
-            f.write(WEAPONS_PARSER.serialize(self.project.weapons_data))
-
-        with open(os.path.join(arr_dir, "upgrades.dat"), "wb") as f:
-            f.write(UPGRADES_PARSER.serialize(self.project.upgrades_data))
-
-        with open(os.path.join(arr_dir, "techdata.dat"), "wb") as f:
-            f.write(TECHDATA_PARSER.serialize(self.project.techdata_data))
+        for fname, (parser, attr) in ALL_DAT_PARSERS.items():
+            data = getattr(self.project, attr)
+            with open(os.path.join(arr_dir, fname), "wb") as f:
+                f.write(parser.serialize(data))
 
         with open(os.path.join(rez_dir, "stat_txt.tbl"), "wb") as f:
             f.write(TblHandler.serialize(self.project.tbl_strings))
@@ -43,10 +31,14 @@ class ModBuilder:
             "version": self.project.version,
             "engine_extensions": self.project.engine_extensions,
             "extended_units": self.project.extended_units,
+            "custom_abilities": self.project.custom_abilities,
             "ai_profiles": self.project.ai_profiles,
         }
         with open(os.path.join(build_dir, "scre_runtime.json"), "w", encoding="utf-8") as f:
             json.dump(plugin_cfg, f, ensure_ascii=False, indent=2)
+
+        mpq_out = os.path.join(build_dir, "SCRE_Mod.mpq")
+        MpqBridge(".").pack_mod_mpq(build_dir, mpq_out)
 
         zip_filename = f"{self.project.name.replace(' ', '_')}_v{self.project.version}.zip"
         zip_path = os.path.join(self.project.project_path, zip_filename)

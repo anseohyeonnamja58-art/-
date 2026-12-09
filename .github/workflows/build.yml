@@ -2,7 +2,7 @@ name: Build StarCraft Revolution Editor & x86 Engine Plugin
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
@@ -16,9 +16,9 @@ jobs:
       - name: Python 3.11 설정
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: '3.11'
 
-      - name: MSVC x86 (32-bit) 네이티브 C++ 환경 설정
+      - name: Visual Studio x86 (32-bit) C++ 환경 구성
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x86
@@ -26,7 +26,7 @@ jobs:
       - name: PyInstaller 설치 및 유닛 테스트 실행
         run: |
           python -m pip install --upgrade pip pyinstaller
-          python -m unittest discover -s tests -p "test_*.py" -v
+          python -m unittest discover -s tests -v
 
       - name: 한국어 통합 에디터 실행파일(SCRE_Editor.exe) 빌드
         run: |
@@ -34,20 +34,22 @@ jobs:
 
       - name: x86 게임 엔진 확장 플러그인(SCRE_Engine.dll & SCRE_Launcher.exe) 빌드
         run: |
-          cl /nologo /O2 /MT /LD /EHsc engine_plugin/src/dllmain.cpp /Fe:dist/SCRE_Engine.dll user32.lib kernel32.lib
-          cl /nologo /O2 /MT /EHsc engine_plugin/src/launcher.cpp /Fe:dist/SCRE_Launcher.exe user32.lib kernel32.lib /link /SUBSYSTEM:WINDOWS
+          cl /nologo /O2 /LD engine_plugin/src/dllmain.cpp /Fe:dist/SCRE_Engine.dll user32.lib kernel32.lib
+          cl /nologo /O2 engine_plugin/src/launcher.cpp /Fe:dist/SCRE_Launcher.exe user32.lib kernel32.lib
 
       - name: 샘플 모드 및 문서 패키징
         run: |
           $env:PYTHONUTF8="1"
           $env:PYTHONPATH="."
           python sample_mods/sample_cosmonarchy_lite.py
-          Copy-Item README.md dist/
-          Copy-Item docs/USER_MANUAL_KO.md dist/
-          Copy-Item -Recurse sample_mods/샘플_코스모나시_확장모드 dist/sample_mod
+          Copy-Item -Path "sample_mods/Cosmonarchy_Lite_Sample/build" -Destination "dist/sample_mod" -Recurse
 
       - name: 통합 배포용 ZIP 아티팩트 업로드
         uses: actions/upload-artifact@v4
         with:
           name: StarCraft_Revolution_Editor_Win_Release
-          path: dist/
+          path: |
+            dist/SCRE_Editor.exe
+            dist/SCRE_Engine.dll
+            dist/SCRE_Launcher.exe
+            dist/sample_mod

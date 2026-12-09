@@ -5,6 +5,12 @@ from .dat_definitions import (
     WEAPONS_DAT_LAYOUT,
     UPGRADES_DAT_LAYOUT,
     TECHDATA_DAT_LAYOUT,
+    FLINGY_DAT_LAYOUT,
+    SPRITES_DAT_LAYOUT,
+    IMAGES_DAT_LAYOUT,
+    SFXDATA_DAT_LAYOUT,
+    PORTDATA_DAT_LAYOUT,
+    ORDERS_DAT_LAYOUT,
 )
 
 FORMAT_SIZES = {"B": 1, "H": 2, "I": 4}
@@ -13,37 +19,33 @@ FORMAT_SIZES = {"B": 1, "H": 2, "I": 4}
 class BinaryDatHandler:
     def __init__(self, layout: List[Tuple[str, str, int, str]]):
         self.layout = layout
-        self.expected_size = sum(
-            count * FORMAT_SIZES[fmt] for _, _, count, fmt in layout
-        )
+        self.expected_size = sum(count * FORMAT_SIZES[fmt] for _, _, count, fmt in layout)
+
+    def create_blank(self) -> Dict[str, List[int]]:
+        return {key: [0] * count for key, _, count, _ in self.layout}
 
     def parse(self, raw_bytes: bytes) -> Dict[str, List[int]]:
         if len(raw_bytes) != self.expected_size:
-            raise ValueError(
-                f"DAT 파일 크기 불일치: 예상 {self.expected_size} bytes, 실제 {len(raw_bytes)} bytes"
-            )
+            raise ValueError(f"바이너리 크기 불일치: 예상 {self.expected_size}B, 실제 {len(raw_bytes)}B")
+        result: Dict[str, List[int]] = {}
         offset = 0
-        parsed: Dict[str, List[int]] = {}
-        for field_name, _, count, fmt in self.layout:
+        for key, _, count, fmt in self.layout:
             byte_len = count * FORMAT_SIZES[fmt]
             values = list(struct.unpack_from(f"<{count}{fmt}", raw_bytes, offset))
-            parsed[field_name] = values
+            result[key] = values
             offset += byte_len
-        return parsed
+        return result
 
     def serialize(self, data: Dict[str, List[int]]) -> bytes:
-        chunks = []
-        for field_name, _, count, fmt in self.layout:
-            values = data[field_name]
+        chunks: List[bytes] = []
+        for key, _, count, fmt in self.layout:
+            values = data.get(key, [0] * count)
             if len(values) != count:
-                raise ValueError(
-                    f"필드 '{field_name}' 길이 오류: 예상 {count}, 실제 {len(values)}"
-                )
-            chunks.append(struct.pack(f"<{count}{fmt}", *values))
+                raise ValueError(f"필드 '{key}' 길이 불일치: 예상 {count}, 실제 {len(values)}")
+            max_val = (1 << (8 * FORMAT_SIZES[fmt])) - 1
+            clamped = [max(0, min(max_val, int(v))) for v in values]
+            chunks.append(struct.pack(f"<{count}{fmt}", *clamped))
         return b"".join(chunks)
-
-    def create_blank(self) -> Dict[str, List[int]]:
-        return {field_name: [0] * count for field_name, _, count, _ in self.layout}
 
 
 class TblHandler:
@@ -71,24 +73,41 @@ class TblHandler:
     def serialize(strings: List[str]) -> bytes:
         count = len(strings)
         header_size = 2 + count * 2
+        encoded_list: List[bytes] = []
         offsets: List[int] = []
-        body_chunks: List[bytes] = []
-        current_offset = header_size
-
+        cur_offset = header_size
         for s in strings:
-            offsets.append(current_offset)
+            offsets.append(cur_offset)
             try:
-                encoded = s.encode("cp949") + b"\x00"
+                b = s.encode("cp949") + b"\x00"
             except UnicodeEncodeError:
-                encoded = s.encode("utf-8", errors="replace") + b"\x00"
-            body_chunks.append(encoded)
-            current_offset += len(encoded)
-
+                b = s.encode("utf-8", errors="replace") + b"\x00"
+            encoded_list.append(b)
+            cur_offset += len(b)
         header = struct.pack("<H", count) + struct.pack(f"<{count}H", *offsets)
-        return header + b"".join(body_chunks)
+        return header + b"".join(encoded_list)
 
 
 UNITS_PARSER = BinaryDatHandler(UNITS_DAT_LAYOUT)
 WEAPONS_PARSER = BinaryDatHandler(WEAPONS_DAT_LAYOUT)
 UPGRADES_PARSER = BinaryDatHandler(UPGRADES_DAT_LAYOUT)
 TECHDATA_PARSER = BinaryDatHandler(TECHDATA_DAT_LAYOUT)
+FLINGY_PARSER = BinaryDatHandler(FLINGY_DAT_LAYOUT)
+SPRITES_PARSER = BinaryDatHandler(SPRITES_DAT_LAYOUT)
+IMAGES_PARSER = BinaryDatHandler(IMAGES_DAT_LAYOUT)
+SFXDATA_PARSER = BinaryDatHandler(SFXDATA_DAT_LAYOUT)
+PORTDATA_PARSER = BinaryDatHandler(PORTDATA_DAT_LAYOUT)
+ORDERS_PARSER = BinaryDatHandler(ORDERS_DAT_LAYOUT)
+
+ALL_DAT_PARSERS = {
+    "units.dat": (UNITS_PARSER, "units_data"),
+    "weapons.dat": (WEAPONS_PARSER, "weapons_data"),
+    "upgrades.dat": (UPGRADES_PARSER, "upgrades_data"),
+    "techdata.dat": (TECHDATA_PARSER, "techdata_data"),
+    "flingy.dat": (FLINGY_PARSER, "flingy_data"),
+    "sprites.dat": (SPRITES_PARSER, "sprites_data"),
+    "images.dat": (IMAGES_PARSER, "images_data"),
+    "sfxdata.dat": (SFXDATA_PARSER, "sfxdata_data"),
+    "portdata.dat": (PORTDATA_PARSER, "portdata_data"),
+    "orders.dat": (ORDERS_PARSER, "orders_data"),
+}

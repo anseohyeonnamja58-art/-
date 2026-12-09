@@ -1,2 +1,2 @@
 # StarCraft Revolution Editor (SCRE)
-스타크래프트 브루드워 1.16.1 전용 한국어 통합 모드 에디터 및 x86 게임 엔진 확장 프레임워크
+StarCraft: Brood War 1.16.1 전용 범용 통합 모드 제작 에디터 & x86 엔진 확장 플러그인
